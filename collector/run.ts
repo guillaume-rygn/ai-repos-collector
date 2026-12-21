@@ -5,7 +5,8 @@
 //   reclassify           re-run the classifier on every tracked repo with fresh metadata; hide non-AI ones
 //   snapshot [all|hot]   fetch star/fork counts and store the ones that changed
 //   rank [periods...]    recompute rankings for today (default: all periods)
-//   hot                  discover + snapshot all + rank daily          (every 2 hours)
+//   submissions          check repos submitted on the site (/submit) and track the accepted ones
+//   hot                  submissions + discover + snapshot all + rank daily  (every 2 hours)
 //   daily                snapshot all + rank all periods               (once a day)
 //   flush <file> [n]     send writes queued with QUEUE_FILE, in order (only the first n lines if given);
 //                        sent lines are removed from the file, which is deleted once empty
@@ -181,6 +182,44 @@ async function discover() {
   if (ghItems.length) await admin("/admin/gh-trending", { items: ghItems, day: obsDay() });
 }
 
+// ---------- submissions ----------
+
+/** Below this a submitted repo is refused: too small to rank, and the cheapest way to spam the queue. */
+const SUBMIT_MIN_STARS = 10;
+
+/** Repos people submitted on the site: same checks as discovery (exists, public, not a fork or archived, not spam,
+ * AI), but no star floor beyond SUBMIT_MIN_STARS and no "apps" size rule. Accepted ones start being tracked. */
+async function submissions() {
+  const names = await admin<string[]>("/admin/submissions");
+  if (!names.length) return console.log("[submissions] none pending");
+  const found = new Map((await reposByName(names)).map((r) => [r.full_name.toLowerCase(), r]));
+  const results: { full_name: string; status: "tracked" | "rejected"; reason?: string }[] = [];
+  const accepted: (RepoMeta & { category: string })[] = [];
+  for (const n of names) {
+    const r = found.get(n);
+    const reject = (reason: string) => results.push({ full_name: n, status: "rejected", reason });
+    if (!r) reject("no public GitHub repository with that name");
+    else if (r.is_fork) reject("it is a fork");
+    else if (r.archived) reject("it is archived");
+    else if (r.stars < SUBMIT_MIN_STARS) reject(`it has fewer than ${SUBMIT_MIN_STARS} stars`);
+    else if (spamReason(r)) reject("it looks like spam");
+    else {
+      const category = classify({ name: r.full_name, description: r.description, topics: r.topics });
+      if (!category) reject("it does not look AI-related (from its name, description and topics)");
+      else {
+        accepted.push({ ...r, category });
+        results.push({ full_name: n, status: "tracked" });
+      }
+    }
+  }
+  const known = new Set(accepted.length ? await admin<number[]>("/admin/known", { ids: accepted.map((r) => r.id) }) : []);
+  const fresh = accepted.filter((r) => !known.has(r.id) && !sentIds.has(r.id));
+  for (const r of fresh) sentIds.add(r.id);
+  if (fresh.length) await admin("/admin/repos", { repos: fresh, day: obsDay() });
+  await admin("/admin/submissions", { results });
+  console.log(`[submissions] ${names.length} checked, ${accepted.length} tracked (${fresh.length} new), ${names.length - accepted.length} rejected`);
+}
+
 /** In a sweep sample, half the older "apps" below this were off-niche (tensorflow/docs, subscription trackers...).
  * Repos created in the last 90 days are kept regardless: a young repo with a few hundred stars is still climbing. */
 const SWEEP_MIN_APPS_STARS = 1000;
@@ -351,7 +390,12 @@ switch (cmd) {
   case "rank":
     console.log(await admin("/admin/rank", { day: obsDay(), periods: args.length ? args : undefined }));
     break;
+  case "submissions":
+    await submissions();
+    break;
   case "hot":
+    // A failure here must not cost the run its snapshots.
+    await submissions().catch((e) => console.error(`[submissions] ${e.message}`));
     await discover();
     // Every tracked repo, not only recently ranked ones: a 20-star repo that gains 500 must reach today's ranking
     // within 2 hours, not after the nightly snapshot. ~740 GraphQL points for 74k repos, under the 1,000/hour token.
