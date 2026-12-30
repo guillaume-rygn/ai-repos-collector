@@ -17,7 +17,7 @@ jobs:
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
         run: |
           curl -fsS --retry 3 --max-time 30 -X POST -H "authorization: Bearer $ADMIN_TOKEN" \
-            https://ai-trending.autolabel.workers.dev/admin/budget/alerts > alerts.json
+            https://airepos.dev/admin/budget/alerts > alerts.json
           if [ "$(jq '.alerts | length' alerts.json)" != 0 ]; then
             echo "::error title=Site check::New alert: read /admin/budget"
             exit 1
