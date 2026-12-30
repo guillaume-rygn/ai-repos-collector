@@ -1,0 +1,24 @@
+name: Site check
+# Fails when the site reports something its owner should look at; GitHub then emails the failure.
+# Logs are public: no detail is printed here.
+on:
+  schedule:
+    - cron: "20 */6 * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    name: Site check
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ask the site for new alerts
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          curl -fsS --retry 3 --max-time 30 -X POST -H "authorization: Bearer $ADMIN_TOKEN" \
+            https://ai-trending.autolabel.workers.dev/admin/budget/alerts > alerts.json
+          if [ "$(jq '.alerts | length' alerts.json)" != 0 ]; then
+            echo "::error title=Site check::New alert: read /admin/budget"
+            exit 1
+          fi
