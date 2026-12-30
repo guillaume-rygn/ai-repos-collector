@@ -1,0 +1,58 @@
+name: Backup
+# Every week: copies the site's database to a private repository, outside Cloudflare, after checking that it can be
+# restored. Logs are public: only row counts are printed. How to restore: README of the backup repository.
+on:
+  schedule:
+    - cron: "10 11 * * 1"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: backup
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_KEY: ${{ secrets.BACKUP_DEPLOY_KEY != '' }}
+    steps:
+      - name: No key yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::BACKUP_DEPLOY_KEY is not set, nothing was backed up"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.HAS_KEY == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: env.HAS_KEY == 'true'
+        with:
+          node-version: 24
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.HAS_KEY == 'true'
+        with:
+          repository: guillaume-rygn/ai-repos-backup
+          ssh-key: ${{ secrets.BACKUP_DEPLOY_KEY }}
+          path: backup
+      - name: Download, check, store
+        if: env.HAS_KEY == 'true'
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          node collector/backup.ts dump backup
+          node collector/backup.ts verify backup
+          cd backup
+          git config user.name "backup" && git config user.email "backup@users.noreply.github.com"
+          git add -A && git commit -qm "Backup $(date -u +%F)" && git push -q
+          curl -fsS --retry 3 -X POST -H "authorization: Bearer $ADMIN_TOKEN" "$WORKER_URL/admin/backup/done"
+
+  # GitHub turns schedules off after 60 days without activity in a public repository: this commit is that activity.
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: |
+          date -u +%F > .github/heartbeat
+          git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/heartbeat
+          git diff --cached --quiet || { git commit -qm "Heartbeat" && git push -q; }
