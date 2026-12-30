@@ -28,7 +28,7 @@ async function request(url: string, init: RequestInit = {}, attempt = 0): Promis
       headers: {
         authorization: `Bearer ${TOKEN}`,
         accept: "application/vnd.github+json",
-        "user-agent": "ai-trending-collector",
+        "user-agent": "ai-repos-collector",
         ...(init.headers ?? {}),
       },
     });

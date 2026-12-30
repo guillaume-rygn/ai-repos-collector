@@ -1,7 +1,7 @@
-# AI Trending collector
+# AI Repos collector
 
 Discovers open-source AI repositories (agents, MCP, skills, coding agents, RAG, models, AI apps) and snapshots
-their GitHub stars and forks for [AI Trending](https://ai-trending.autolabel.workers.dev). Rankings use
+their GitHub stars and forks for [AI Repos](https://ai-trending.autolabel.workers.dev). Rankings use
 `stars gained + forks gained` (forks capped at half the stars gained).
 
 - **Discovery**: GitHub search on AI topics and keywords, plus github.com/trending. `collector/classify.ts`
